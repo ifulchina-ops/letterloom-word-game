@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Letterloom — weave words, chase the golden thread</title>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <h1>Letterloom</h1>
+    <span class="tagline">Weave words on the loom. Chase the golden thread. Keep the chain alive.</span>
+    <span class="spacer"></span>
+    <span class="level-pill" id="level-pill">Level 1 · First Threads</span>
+  </header>
+
+  <div class="layout">
+    <div class="board-wrap">
+      <div class="word-bar">
+        <span class="current empty" id="current-word">Drag across letters to weave a word…</span>
+        <span class="preview" id="word-preview"></span>
+        <span class="chain-next" id="chain-next"></span>
+      </div>
+      <div class="board" id="board" aria-label="Letter board: drag across neighbouring letter tiles to spell a word">
+        <svg class="trail" id="trail" aria-hidden="true"></svg>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="score-row">
+        <div class="score-box">
+          <div class="label">Score</div>
+          <div class="score" id="score">0</div>
+          <div class="target" id="target">Target 300</div>
+        </div>
+        <div class="timer-box">
+          <div class="label">Time</div>
+          <div class="time" id="time">90s</div>
+        </div>
+        <div class="chain-box">
+          <div class="label">Chain</div>
+          <div class="chain" id="chain">x1</div>
+          <div class="chain-note" id="chain-note">Start a word with the last letter of the one before.</div>
+        </div>
+      </div>
+      <div class="progress"><div class="fill" id="score-fill"></div></div>
+      <div class="timer-bar"><div class="fill" id="time-fill"></div></div>
+
+      <div class="message" id="message" role="status" aria-live="polite">Press Play to start weaving.</div>
+
+      <div class="controls">
+        <button id="weave-btn" type="button">Weave word</button>
+        <button id="clear-btn" class="secondary" type="button">Clear</button>
+        <button id="hint-btn" class="secondary" type="button">Hint −15</button>
+        <button id="shuffle-btn" class="secondary" type="button">Shuffle (1)</button>
+        <button id="pause-btn" class="secondary" type="button">Pause</button>
+        <button id="mute-btn" class="secondary" type="button">Sound on</button>
+      </div>
+
+      <div class="words-title">Words woven</div>
+      <div class="words" id="words"><span class="none">No words yet — your tapestry is blank.</span></div>
+
+      <div class="mini-rules">
+        <b>How to play:</b> drag (or type) across neighbouring tiles — diagonals count — to spell a word of 3+ letters, then release or press Enter.
+        Include the <b>golden thread tile</b> to double a word. Start each word with the <b>last letter</b> of the previous word to grow the <b>chain multiplier</b> up to x5.
+        <b>Tangled tiles</b> cannot be used — weave a word beside one to free it. Long words add time. Reach the target before the clock ends to level up.
+      </div>
+    </aside>
+  </div>
+
+  <footer class="foot">Letterloom runs fully offline in your browser. Keyboard: type letters, Enter weaves, Backspace undoes, Esc clears.</footer>
+</div>
+
+<div class="overlay" id="cover">
+  <div class="card">
+    <h2>Letterloom</h2>
+    <p>A word-weaving game: the board is a loom, every word you spell is a thread in your tapestry, and the <span class="gold">golden thread</span> is always waiting to double your score.</p>
+    <h3>How to play</h3>
+    <ul>
+      <li><b>Weave:</b> drag across neighbouring letter tiles (diagonals count) to spell a word of 3 or more letters — like <span class="example-word">GARDEN</span> — then release, or type it and press Enter.</li>
+      <li><b>Golden thread:</b> include the glowing <span class="gold">gold tile</span> in your word to score <b>double</b>. It jumps to a new tile after every word.</li>
+      <li><b>Chain:</b> start each word with the <b>last letter</b> of the word before it (<span class="example-word">GARDEN → NIGHT → TULIP</span>) to grow a multiplier up to <b>x5</b>. Break the chain and it resets.</li>
+      <li><b>Tangles:</b> <span class="knot-word">purple knotted tiles</span> cannot be used. Weave a word on a neighbouring tile to untangle them.</li>
+      <li><b>Beat the clock:</b> 90 seconds per round. Words of 5+ letters add time. Reach the target score to level up — targets rise and more tangles appear.</li>
+      <li><b>Stuck?</b> Hint (−15 pts) lights up a word. Shuffle (once per round) deals fresh letters.</li>
+    </ul>
+    <div class="actions">
+      <button id="play-btn" type="button">Play Level 1</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="round-end">
+  <div class="card">
+    <h2 id="end-title">Round complete</h2>
+    <p id="end-text"></p>
+    <div class="big-score" id="end-score">0</div>
+    <div class="stats">
+      <div>Words woven<b id="end-words">0</b></div>
+      <div>Best word<b id="end-best">—</b></div>
+      <div>Longest chain<b id="end-chain">x1</b></div>
+      <div>Total score<b id="end-total">0</b></div>
+    </div>
+    <p id="end-word-list"></p>
+    <div class="actions">
+      <button id="next-btn" type="button">Next level</button>
+      <button id="again-btn" class="secondary" type="button">Replay level</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
