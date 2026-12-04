@@ -1,4 +1,4 @@
-// A tiny static server for Letterloom's game/ folder (Node 22, standard
+// A tiny static server for Spellchain Duel's game/ folder (Node 22, standard
 // library only), so the game can be played locally with no build step:
 // `node serve.ts` serves game/ on http://localhost:8080. It sends the MIME
 // types a browser game needs and refuses any path outside game/.
@@ -58,5 +58,5 @@ createServer((request, response) => {
   });
   createReadStream(file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
-  console.log(`Letterloom game/ is on http://localhost:${port}`);
+  console.log(`Spellchain Duel game/ is on http://localhost:${port}`);
 });

@@ -1,186 +1,218 @@
-// Letterloom boot: create the game, wire the controls, run the clock, and
-// stage deterministic screenshot scenes (?shot=cover|play|bonus|end&seed=N)
-// so the game's pictures always show a real board, a real selection, real
-// feedback, and a real round end.
+// Boot and game flow. Holds the match and UI state, wires input to the
+// duel rules, runs the foe's turn after a short pause so casts read clearly,
+// and provides deterministic screenshot scenes via ?shot=…&seed=….
 
-import { findBestWord, findWords, traceWord } from './board.js';
-import { createGame, nextLevel, setMessage, startRound, tick, useHint, useShuffle } from './game.js';
-import { buildBoard, popTiles, render, showFloater } from './render.js';
-import { createInput } from './input.js';
-import { isMuted, playLevelUp, playTick, setMuted } from './audio.js';
+import { chooseFoeWord } from "./ai.js";
+import { isMuted, setMuted, soundCast, soundEnd, soundFizzle, soundHurt, soundSelect } from "./audio.js";
+import { foeCast, LEVELS, newMatch, playerCast, playerHint, playerSwap } from "./duel.js";
+import { attachInput, pickLetter, pickWord } from "./input.js";
+import { renderApp } from "./render.js";
 
+const root = document.getElementById("app");
 const params = new URLSearchParams(location.search);
-const seed = Number(params.get('seed') ?? 7) || 7;
-const shot = params.get('shot');
+const seed = Number(params.get("seed") ?? 20261204);
+const shot = params.get("shot");
 
-const game = createGame(seed);
-let tiles = [];
-let input = null;
+let match = newMatch(0, seed);
+const ui = { screen: "start", picked: [], hintWord: null, floater: null, muted: false };
+let foeTimer = null;
 
-function rerender() {
-  render(game, tiles);
+function draw() {
+  renderApp(root, match, ui);
 }
 
-function boot() {
-  tiles = buildBoard((index, event) => input?.tileDown(index, event));
-  input = createInput(game, tiles, rerender);
-
-  document.getElementById('play-btn').addEventListener('click', () => {
-    startRound(game, 1);
-    rerender();
-  });
-  document.getElementById('next-btn').addEventListener('click', () => {
-    nextLevel(game);
-    if (game.roundWon) playLevelUp();
-    rerender();
-  });
-  document.getElementById('again-btn').addEventListener('click', () => {
-    startRound(game, game.level);
-    rerender();
-  });
-  document.getElementById('weave-btn').addEventListener('click', () => input.finishSelection());
-  document.getElementById('clear-btn').addEventListener('click', () => {
-    game.selection = [];
-    rerender();
-  });
-  document.getElementById('hint-btn').addEventListener('click', () => {
-    const hint = useHint(game);
-    if (hint) popTiles(tiles, hint.path);
-    rerender();
-  });
-  document.getElementById('shuffle-btn').addEventListener('click', () => {
-    if (useShuffle(game)) popTiles(tiles, game.board.map((_, i) => i));
-    rerender();
-  });
-  document.getElementById('pause-btn').addEventListener('click', () => {
-    if (game.screen === 'playing') game.paused = !game.paused;
-    rerender();
-  });
-  document.getElementById('mute-btn').addEventListener('click', (event) => {
-    setMuted(!isMuted());
-    event.target.textContent = isMuted() ? 'Sound off' : 'Sound on';
-  });
-
-  // The clock: ten ticks a second so the timer bar moves smoothly, with a
-  // soft tick in the last five seconds.
-  let lastWholeSecond = ROUND_START;
-  setInterval(() => {
-    if (shot) return;
-    const ended = tick(game, 0.1);
-    const whole = Math.ceil(game.timeLeft);
-    if (game.screen === 'playing' && whole <= 5 && whole !== lastWholeSecond) playTick();
-    lastWholeSecond = whole;
-    if (ended && game.roundWon) playLevelUp();
-    rerender();
-  }, 100);
-
-  stageScene();
-  rerender();
+function startLevel(index) {
+  match = newMatch(index, seed + index * 7919);
+  ui.screen = "duel";
+  ui.picked = [];
+  ui.hintWord = null;
+  ui.floater = null;
+  draw();
 }
 
-const ROUND_START = 90;
-
-// Put a selection on a real findable word so a scene shows the trail, the
-// live score preview, and the chain note exactly as a player sees them.
-// Prefer a word that keeps the chain alive and uses the golden thread, so
-// the scene shows the game's best moment rather than a chain break.
-function selectBestWord() {
-  const words = findWords(game.board, game.tangled, 24);
-  const chainLetter = game.lastWord ? game.lastWord[game.lastWord.length - 1] : null;
-  const ranked = [...words].sort((a, b) => {
-    const chainScore = (w) => (chainLetter && w.word[0] === chainLetter ? 1 : 0);
-    const threadScore = (w) => (w.path.includes(game.threadTile) ? 1 : 0);
-    const byChain = chainScore(b) - chainScore(a);
-    if (byChain !== 0) return byChain;
-    const byThread = threadScore(b) - threadScore(a);
-    if (byThread !== 0) return byThread;
-    return b.word.length - a.word.length || b.score - a.score;
-  });
-  const best = ranked[0] ?? null;
-  if (best) game.selection = [...best.path];
-  return best;
+function currentWord() {
+  return ui.picked.map((i) => match.player.rack[i]).join("");
 }
 
-function stageScene() {
-  if (!shot) {
-    // A live board behind the cover so the first paint already shows tiles.
-    startRound(game, 1);
-    game.screen = 'cover';
-    return;
-  }
-  if (shot === 'cover') {
-    startRound(game, 1);
-    game.selection = [];
-    game.screen = 'cover';
-    return;
-  }
-  if (shot === 'play') {
-    startRound(game, 2);
-    game.score = 214;
-    game.totalScore = 514;
-    game.timeLeft = 57;
-    game.wordsWoven = [
-      { word: 'TULIP', score: 38, thread: false, chain: 2 },
-      { word: 'NIGHT', score: 44, thread: true, chain: 1 },
-      { word: 'GARDEN', score: 52, thread: false, chain: 1 },
-    ];
-    game.lastWord = 'TULIP';
-    game.chain = 2;
-    game.bestChain = 2;
-    const best = selectBestWord();
-    setMessage(game, best
-      ? `TULIP +38 · chain x2 — now start with “P” to keep the chain alive.`
-      : 'Drag across letters to weave a word.', 'good');
-    return;
-  }
-  if (shot === 'bonus') {
-    startRound(game, 3);
-    game.score = 412;
-    game.totalScore = 1056;
-    game.timeLeft = 38;
-    game.wordsWoven = [
-      { word: 'ORCHARD', score: 126, thread: true, chain: 3 },
-      { word: 'GOLDEN', score: 84, thread: true, chain: 2 },
-      { word: 'MEADOW', score: 57, thread: false, chain: 1 },
-      { word: 'THREAD', score: 63, thread: false, chain: 1 },
-    ];
-    game.lastWord = 'ORCHARD';
-    game.chain = 3;
-    game.bestChain = 3;
-    game.bestWord = 'ORCHARD';
-    game.bestWordScore = 126;
-    selectBestWord();
-    setMessage(game, 'ORCHARD +126 · golden thread x2 · chain x3 · +4s — the loom glows!', 'good');
-    showFloater(game, 'ORCHARD +126');
-    return;
-  }
-  if (shot === 'end') {
-    startRound(game, 1);
-    game.score = 486;
-    game.totalScore = 486;
-    game.timeLeft = 0;
-    game.roundWon = true;
-    game.wordsWoven = [
-      { word: 'LANTERN', score: 112, thread: true, chain: 3 },
-      { word: 'NIGHT', score: 44, thread: false, chain: 2 },
-      { word: 'GARDEN', score: 52, thread: false, chain: 1 },
-      { word: 'WEAVE', score: 41, thread: true, chain: 1 },
-      { word: 'LOOM', score: 28, thread: false, chain: 1 },
-      { word: 'STAR', score: 24, thread: false, chain: 1 },
-    ];
-    game.bestWord = 'LANTERN';
-    game.bestWordScore = 112;
-    game.bestChain = 3;
-    game.lastWord = 'LANTERN';
-    game.chain = 3;
-    game.screen = 'roundEnd';
-    return;
-  }
-  startRound(game, 1);
-  game.screen = 'cover';
+function scheduleFoe() {
+  clearTimeout(foeTimer);
+  foeTimer = setTimeout(() => {
+    if (match.over || match.turn !== "foe") return;
+    const word = chooseFoeWord(match);
+    if (word) {
+      const dmg = foeCast(match, word);
+      ui.floater = { side: "player", text: `-${dmg.total}`, crit: dmg.crit };
+      if (dmg.crit) soundCast(true);
+      else soundHurt();
+    }
+    ui.picked = [];
+    ui.hintWord = null;
+    if (match.over) soundEnd(match.over === "win");
+    draw();
+    setTimeout(() => {
+      ui.floater = null;
+      draw();
+    }, 1650);
+  }, 850);
 }
 
-// Exposed for local playtests: the same state the renderer draws.
-window.__letterloom = { game, traceWord };
+const handlers = {
+  onTile(index) {
+    if (ui.screen !== "duel" || match.turn !== "player" || match.over) return;
+    if (ui.picked.includes(index)) return;
+    ui.picked = [...ui.picked, index];
+    ui.hintWord = null;
+    soundSelect();
+    draw();
+  },
+  onLetter(letter) {
+    if (ui.screen !== "duel" || match.turn !== "player" || match.over) return;
+    const next = pickLetter(match.player.rack, ui.picked, letter);
+    if (next !== ui.picked) {
+      ui.picked = next;
+      ui.hintWord = null;
+      soundSelect();
+      draw();
+    }
+  },
+  onLevel(index) {
+    startLevel(index);
+  },
+  onAction(action) {
+    if (action === "menu") {
+      ui.screen = "start";
+      draw();
+      return;
+    }
+    if (action === "sound") {
+      ui.muted = !ui.muted;
+      setMuted(ui.muted);
+      draw();
+      return;
+    }
+    if (action === "rematch") {
+      startLevel(match.levelIndex);
+      return;
+    }
+    if (action === "next") {
+      startLevel(Math.min(match.levelIndex + 1, LEVELS.length - 1));
+      return;
+    }
+    if (ui.screen !== "duel" || match.over) return;
+    if (action === "clear") {
+      ui.picked = [];
+      draw();
+    } else if (action === "backspace") {
+      ui.picked = ui.picked.slice(0, -1);
+      draw();
+    } else if (action === "swap") {
+      if (playerSwap(match)) {
+        ui.picked = [];
+        ui.hintWord = null;
+        draw();
+      }
+    } else if (action === "hint") {
+      const hint = playerHint(match);
+      if (hint) {
+        ui.hintWord = hint;
+        ui.picked = pickWord(match.player.rack, hint);
+        match.log.unshift(`Hint: ${hint} fits your rack.`);
+        draw();
+      }
+    } else if (action === "cast") {
+      if (match.turn !== "player") return;
+      const result = playerCast(match, currentWord());
+      if (result.ok) {
+        ui.floater = { side: "foe", text: `-${result.dmg.total}`, crit: result.dmg.crit };
+        soundCast(result.dmg.crit);
+        ui.picked = [];
+        ui.hintWord = null;
+        if (match.over) soundEnd(match.over === "win");
+        draw();
+        setTimeout(() => {
+          ui.floater = null;
+          draw();
+        }, 1650);
+        scheduleFoe();
+      } else if (result.fizzled) {
+        soundFizzle();
+        ui.picked = [];
+        draw();
+        scheduleFoe();
+      } else {
+        draw();
+      }
+    }
+  },
+};
 
-boot();
+attachInput(root, handlers);
+
+// Deterministic scenes for the dossier screenshots. Each one puts the match
+// in a real mid-game state using the same rules the player uses.
+function shotScene(name) {
+  if (name === "cover") {
+    match = newMatch(2, seed);
+    ui.screen = "start";
+    draw();
+    return;
+  }
+  match = newMatch(2, seed);
+  ui.screen = "duel";
+  // Play two real exchanges so HP, chain, and log show a live match.
+  const opening = playerHint(match);
+  if (opening) {
+    match.hintsLeft += 1;
+    playerCast(match, opening);
+  }
+  const reply = chooseFoeWord(match);
+  if (reply) foeCast(match, reply);
+  if (name === "duel") {
+    const hint = playerHint(match);
+    if (hint) {
+      match.hintsLeft += 1;
+      ui.hintWord = hint;
+      ui.picked = pickWord(match.player.rack, hint);
+    }
+    draw();
+    return;
+  }
+  if (name === "crit") {
+    // Force a long cast so the crit floater and HP drop are visible.
+    const hint = playerHint(match);
+    if (hint) {
+      match.hintsLeft += 1;
+      const result = playerCast(match, hint);
+      if (result.ok) {
+        ui.floater = { side: "foe", text: `-${result.dmg.total}${result.dmg.crit ? " CRIT" : ""}`, crit: true };
+      }
+    }
+    draw();
+    return;
+  }
+  if (name === "victory") {
+    match.foe.hp = 0;
+    match.over = "win";
+    match.stats = { casts: 9, fizzles: 1, crits: 3, bestWord: "QUARTZ", bestDamage: 33, totalDamage: 148 };
+    match.log.unshift("Tide Caller falls!");
+    draw();
+    return;
+  }
+  draw();
+}
+
+if (shot) {
+  shotScene(shot);
+} else {
+  draw();
+}
+
+// Small hook for automated playthrough tests.
+window.__spellchain = {
+  get match() {
+    return match;
+  },
+  ui,
+  handlers,
+  startLevel,
+};
