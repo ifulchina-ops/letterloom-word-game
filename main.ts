@@ -1,11 +1,13 @@
-// Spellchain Duel hand-in program (Node 22, standard library only).
+// Gavel & Letters hand-in program (Node 22, standard library only).
 //
 // The entry is the game/ folder beside this file: plain static files a desktop
 // browser loads offline (game/index.html plus its ES modules and stylesheet,
-// no library, no network request). The game is a word duel against five
-// wizard opponents: every cast must start with the last letter of the word
-// before it, letter values and length bonuses deal damage, rare letters
-// crit, and double letters echo-heal. This program hands the entry in: it
+// no library, no network request). The game is a word auction against two
+// rival bidders: fifteen letter lots go under the gavel one at a time (one
+// a mystery lot), the highest bidder wins each letter, and then every
+// bidder builds their best word from the letters they won — letter values
+// plus a length bonus decide the auction, first to three auctions takes
+// the match. This program hands the entry in: it
 // copies game/ and screenshots/ to /output (MAKEFUN_OUTPUT_DIR stands in
 // for /output outside the grader) and writes /output/dossier.json with
 // buildDossier from the vendored make.fun library, so the judge reads
@@ -66,15 +68,15 @@ function preflightProblems(): string[] {
 
 const problems = preflightProblems();
 if (problems.length > 0) {
-  console.error('Spellchain Duel preflight found problems:');
+  console.error('Gavel & Letters preflight found problems:');
   for (const problem of problems) console.error(' -', problem);
 }
 
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log('Spellchain Duel: dossier.json written to', out);
+  console.log('Gavel & Letters: dossier.json written to', out);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
-  console.error('Spellchain Duel: no dossier.json written:', err.message);
+  console.error('Gavel & Letters: no dossier.json written:', err.message);
   process.exitCode = 1;
 }

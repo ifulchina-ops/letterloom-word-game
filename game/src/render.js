@@ -1,162 +1,121 @@
-// Rendering: builds the arena DOM from match state. The chain letter, both
-// health bars, the live damage preview, and the battle log are always on
-// screen, so a screenshot alone explains the game.
+// Gavel & Letters rendering: every screen the judge's screenshots show —
+// the how-to-play cover, the auction floor mid-bid, the word-building
+// bench, and the settled result. Pure string builders; main.js wires events.
 
 import { LETTER_VALUES } from "./dictionary.js";
-import { castProblem, damageOf, LEVELS } from "./duel.js";
+import { bestWord, scoreWord } from "./scoring.js";
 
-function wizardSvg(robe, hat, staff) {
-  return `<svg viewBox="0 0 120 140" class="wizard" aria-hidden="true">
-    <path d="M60 6 L84 58 L36 58 Z" fill="${hat}"/>
-    <rect x="30" y="56" width="60" height="8" rx="4" fill="${hat}"/>
-    <circle cx="60" cy="78" r="17" fill="#f2c99a"/>
-    <path d="M44 88 Q60 104 76 88 L80 112 L40 112 Z" fill="#e8e2d4"/>
-    <path d="M34 132 L48 96 L72 96 L86 132 Z" fill="${robe}"/>
-    <rect x="88" y="34" width="5" height="92" rx="2" fill="#8a5a2b"/>
-    <circle cx="90" cy="28" r="9" fill="${staff}"/>
-    <circle cx="53" cy="76" r="2.4" fill="#26324a"/>
-    <circle cx="67" cy="76" r="2.4" fill="#26324a"/>
-  </svg>`;
+export function esc(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function hpBar(side) {
-  const pct = Math.max(0, Math.round((side.hp / side.maxHp) * 100));
-  const tone = pct > 50 ? "hp-good" : pct > 25 ? "hp-mid" : "hp-low";
-  return `<div class="hpbar"><div class="hpfill ${tone}" style="width:${pct}%"></div>
-    <span class="hptext">${side.hp} / ${side.maxHp} HP</span></div>`;
+export function tile(letter, cls = "") {
+  return `<span class="tile ${cls}">${letter}<small>${LETTER_VALUES[letter] ?? 1}</small></span>`;
 }
 
-function fighterCard(match, side, title, colors, active) {
-  const f = match[side];
-  const last = f.lastWord
-    ? `<div class="lastword">Last cast: <strong>${f.lastWord}</strong> → chain ${f.lastWord[f.lastWord.length - 1]}</div>`
-    : `<div class="lastword">No cast yet</div>`;
-  return `<section class="fighter ${active ? "active" : ""}">
-    ${wizardSvg(colors[0], colors[1], colors[2])}
-    <h2>${title}</h2>
-    ${hpBar(f)}
-    ${last}
+export function pileTiles(letters, highlight = "") {
+  if (!letters.length) return `<span class="empty">no letters yet</span>`;
+  return letters.map((l) => tile(l, highlight.includes(l) ? "lit" : "")).join("");
+}
+
+export function coverScreen(rival) {
+  return `
+  <section class="cover">
+    <div class="masthead"><span class="gavel">⚖</span> GAVEL &amp; LETTERS</div>
+    <p class="tagline">The word game where every letter has a price.</p>
+    <div class="howto">
+      <h2>How to play</h2>
+      <ol>
+        <li><b>Bid.</b> Fifteen letter lots go under the gavel, one at a time — one is a mystery lot, hidden until won. You and two rivals bid points; the highest bidder wins the letter and pays.</li>
+        <li><b>Build.</b> When the lots are gone, build the best word you can from the letters you won. Letter values plus a length bonus set your score.</li>
+        <li><b>Win.</b> Highest word score takes the auction. Win 3 auctions to take the match — then face a sharper rival.</li>
+      </ol>
+      <p class="controls"><b>Controls:</b> click <b>+1 / +5 / +10</b> or press <b>1 · 2 · 3</b> to bid, <b>Space</b> to pass. Click tiles or type your word, <b>Enter</b> to lock it in.</p>
+      <p class="twist"><b>The twist:</b> letters are won, not dealt. Overpay for the Q and you starve; let a rival snipe your vowel and your best word dies. Every letter is a decision.</p>
+    </div>
+    <div class="rival-card"><h3>First rival: ${esc(rival.name)}</h3><p>${esc(rival.blurb)}</p></div>
+    <button id="start" class="big">Start the auction</button>
   </section>`;
 }
 
-function rackTiles(match, ui) {
-  return match.player.rack
-    .map((tile, i) => {
-      const usedAt = ui.picked.indexOf(i);
-      const used = usedAt >= 0;
-      const chainGlow = tile === match.chain && ui.picked.length === 0 ? " chain-tile" : "";
-      const hintGlow = ui.hintWord && ui.hintWord.includes(tile) ? " hint-tile" : "";
-      return `<button class="tile${used ? " used" : ""}${chainGlow}${hintGlow}" data-tile="${i}" ${used || match.turn !== "player" || match.over ? "disabled" : ""}>
-        <span class="tile-letter">${tile}</span>
-        <span class="tile-value">${LETTER_VALUES[tile]}</span>
-        ${used ? `<span class="tile-order">${usedAt + 1}</span>` : ""}
-      </button>`;
-    })
-    .join("");
-}
-
-function preview(match, ui) {
-  const word = ui.picked.map((i) => match.player.rack[i]).join("");
-  if (!word) {
-    return `<div class="preview empty">Start with <strong>${match.chain}</strong> — click tiles or type to build your word.</div>`;
-  }
-  const problem = castProblem(match, word);
-  const dmg = damageOf(word);
-  const parts = [`letters ${dmg.letters}`];
-  if (dmg.bonus) parts.push(`length +${dmg.bonus}`);
-  if (dmg.crit) parts.push("CRIT ×1.5");
-  if (dmg.heal) parts.push(`echo heal +${dmg.heal}`);
-  const verdict = problem
-    ? `<span class="preview-problem">${problem.message}</span>`
-    : `<span class="preview-ok">Ready — ${dmg.total} damage</span>`;
-  return `<div class="preview">
-    <span class="preview-word">${word}</span>
-    <span class="preview-parts">${parts.join(" · ")} = <strong>${dmg.total}</strong></span>
-    ${verdict}
-  </div>`;
-}
-
-function logList(match) {
-  return match.log.slice(0, 6).map((line) => `<li>${line}</li>`).join("");
-}
-
-function startOverlay(ui) {
-  const buttons = LEVELS.map(
-    (level, i) => `<button class="level-btn" data-level="${i}">${level.name}</button>`
-  ).join("");
-  return `<div class="overlay">
-    <div class="panel">
-      <h1>Spellchain Duel</h1>
-      <p class="twist">A word duel where <strong>every cast must start with the last letter of the word before it</strong>. Break the chain and your spell never leaves your staff.</p>
-      <div class="howto">
-        <p><strong>Cast:</strong> build a word of 4+ letters from your 8 tiles. It must start with the glowing chain letter.</p>
-        <p><strong>Damage:</strong> letter values plus a length bonus. Rare letters (J Q X Z) or 7+ letters crit for ×1.5. A double letter echoes, healing you 5.</p>
-        <p><strong>The chain:</strong> your word's last letter becomes your foe's required start — and theirs becomes yours. End on a cruel letter to starve their replies.</p>
-        <p><strong>Tools:</strong> 2 hints and 1 rack swap per duel. A word that is not in the spellbook fizzles and costs your turn.</p>
-      </div>
-      <div class="level-row">${buttons}</div>
-      <p class="fineprint">Five duels, rising skill. Runs fully offline. Keyboard: type letters, Enter casts, Backspace undoes.</p>
-    </div>
-  </div>`;
-}
-
-function endOverlay(match) {
-  const win = match.over === "win";
-  const s = match.stats;
-  const accuracy = s.casts + s.fizzles ? Math.round((s.casts / (s.casts + s.fizzles)) * 100) : 100;
-  const next = win && match.levelIndex < LEVELS.length - 1
-    ? `<button class="primary" data-action="next">Next duel</button>`
-    : "";
-  return `<div class="overlay">
-    <div class="panel end-panel">
-      <h1>${win ? "Victory!" : "Defeated"}</h1>
-      <p class="twist">${win ? `${match.level.foeName} bows to your spellcraft.` : `${match.level.foeName} wins this chain. Rematch?`}</p>
-      <div class="stats">
-        <div><span>${s.totalDamage}</span><label>damage dealt</label></div>
-        <div><span>${s.bestWord ?? "—"}</span><label>best word (${s.bestDamage})</label></div>
-        <div><span>${s.crits}</span><label>crits</label></div>
-        <div><span>${accuracy}%</span><label>cast accuracy</label></div>
-      </div>
-      <div class="level-row">${next}<button data-action="rematch">Rematch</button><button data-action="menu">All duels</button></div>
-    </div>
-  </div>`;
-}
-
-export function renderApp(root, match, ui) {
-  const word = ui.picked.map((i) => match.player.rack[i]).join("");
-  const problem = word ? castProblem(match, word) : null;
-  const canCast = match.turn === "player" && !match.over && word.length >= 4 && (!problem || problem.kind === "fizzle");
-  const floater = ui.floater
-    ? `<div class="floater ${ui.floater.side} ${ui.floater.crit ? "crit" : ""}">${ui.floater.text}</div>`
-    : "";
-  root.innerHTML = `
-    <header>
-      <div class="brand"><h1>Spellchain Duel</h1><p>Every word starts where the last one ended.</p></div>
-      <div class="level-badge">${match.level.name}</div>
+export function auctionScreen(state) {
+  const lot = state.lots[state.lotIndex];
+  const mine = bestWord(state.player.letters);
+  const bidder = state.players[state.turn];
+  const lotFace = lot.mystery && !lot.revealed ? "?" : lot.letter;
+  return `
+  <section class="floor">
+    <header class="floor-head">
+      <span class="brand">⚖ GAVEL &amp; LETTERS</span>
+      <span class="match">Auction ${state.auctionNo} · You ${state.wins.player} — ${state.wins.rivals} Rivals · first to 3</span>
     </header>
-    <main>
-      <div class="arena">
-        ${fighterCard(match, "player", "You", ["#2f6fb2", "#1d4e79", "#ffd34d"], match.turn === "player" && !match.over)}
-        <div class="versus">
-          <div class="chain-banner"><span>CHAIN</span><strong>${match.chain}</strong><span>start here</span></div>
-          <div class="turn-note">${match.over ? "Duel over" : match.turn === "player" ? "Your cast" : `${match.level.foeName} is casting…`}</div>
-          ${floater}
-        </div>
-        ${fighterCard(match, "foe", match.level.foeName, ["#8e44ad", "#5e2b73", "#ff7ab6"], match.turn === "foe" && !match.over)}
+    <div class="lot-spot">
+      <div class="lot-label">LOT ${state.lotIndex + 1} OF ${state.lots.length}${lot.mystery ? " · MYSTERY LOT" : ""}</div>
+      <div class="lot-tile ${lot.mystery && !lot.revealed ? "mystery" : ""}">${lotFace}${lot.mystery && !lot.revealed ? "" : `<small>${LETTER_VALUES[lot.letter] ?? 1} pts</small>`}</div>
+      <div class="bid-state">${state.currentBid === 0 ? "No bids yet — who opens?" : `Current bid <b>${state.currentBid}</b> by <b>${esc(state.highBidder.name)}</b>`}</div>
+      <div class="turn">${state.turn === 0 ? "Your bid:" : `${esc(bidder.name)} is thinking…`}</div>
+      <div class="bid-buttons">
+        <button data-bid="1" ${state.turn !== 0 ? "disabled" : ""}>+1</button>
+        <button data-bid="5" ${state.turn !== 0 ? "disabled" : ""}>+5</button>
+        <button data-bid="10" ${state.turn !== 0 ? "disabled" : ""}>+10</button>
+        <button data-bid="pass" class="pass" ${state.turn !== 0 ? "disabled" : ""}>Pass</button>
       </div>
-      ${preview(match, ui)}
-      <div class="rack">${rackTiles(match, ui)}</div>
-      <div class="controls">
-        <button class="primary" data-action="cast" ${canCast ? "" : "disabled"}>Cast word</button>
-        <button data-action="clear" ${ui.picked.length ? "" : "disabled"}>Clear</button>
-        <button data-action="hint" ${match.hintsLeft > 0 && match.turn === "player" && !match.over ? "" : "disabled"}>Hint (${match.hintsLeft})</button>
-        <button data-action="swap" ${match.swapsLeft > 0 && match.turn === "player" && !match.over ? "" : "disabled"}>Swap rack (${match.swapsLeft})</button>
-        <button data-action="sound">${ui.muted ? "Sound off" : "Sound on"}</button>
-        <button data-action="menu">Duels</button>
-      </div>
-      <section class="logbox"><h3>Battle log</h3><ul>${logList(match)}</ul></section>
-    </main>
-    ${ui.screen === "start" ? startOverlay(ui) : ""}
-    ${match.over && ui.screen === "duel" ? endOverlay(match) : ""}
-  `;
+      <div class="hint">${mine ? `Your best word so far: <b>${mine.word}</b> (${mine.score.total} pts)` : "Win letters to unlock a word — vowels first!"}</div>
+    </div>
+    <div class="piles">
+      ${state.players.map((p, i) => `
+      <div class="pile ${i === state.turn ? "active" : ""} ${p.passed ? "passed" : ""}">
+        <h4>${esc(p.name)} ${p.passed ? "<em>passed</em>" : ""}</h4>
+        <div class="purse">Purse: <b>${p.purse}</b> · Spent: ${p.spent}</div>
+        <div class="tiles">${pileTiles(p.letters)}</div>
+      </div>`).join("")}
+    </div>
+    <div class="log">${state.log.slice(-4).map((l) => `<div>${esc(l)}</div>`).join("")}</div>
+    <div class="lots-row">${state.lots.map((l, i) => `<span class="lotchip ${i < state.lotIndex ? "sold" : i === state.lotIndex ? "now" : ""}">${l.mystery && !l.revealed && i >= state.lotIndex ? "?" : l.letter}</span>`).join("")}</div>
+  </section>`;
+}
+
+export function wordScreen(state, draft, feedback) {
+  const mine = bestWord(state.player.letters);
+  const preview = draft ? scoreWord(draft.toUpperCase()) : null;
+  return `
+  <section class="bench">
+    <header class="floor-head"><span class="brand">⚖ GAVEL &amp; LETTERS</span><span class="match">Auction ${state.auctionNo} · Build your word</span></header>
+    <h2>The lots are sold. Build your best word.</h2>
+    <p class="sub">You won ${state.player.letters.length} letters for ${state.player.spent} points. Rivals are building theirs — highest score takes the auction.</p>
+    <div class="tiles big">${pileTiles(state.player.letters, draft.toUpperCase())}</div>
+    <div class="draft">${draft ? draft.toUpperCase().split("").map((c) => tile(c)).join("") : `<span class="empty">click tiles or type…</span>`}</div>
+    <div class="preview">${preview ? `Score preview: letters ${preview.letters} + length bonus ${preview.bonus} = <b>${preview.total}</b>` : mine ? `Hint: a ${mine.word.length}-letter word worth ${mine.score.total} is hiding in your pile.` : "No word of 4+ letters fits — lock any letters to concede."}</div>
+    <div class="bench-buttons">
+      <button id="lock" class="big">Lock in word</button>
+      <button id="clear">Clear</button>
+      <button id="hint">Hint (−2 pts)</button>
+    </div>
+    <div class="feedback">${esc(feedback)}</div>
+    <div class="piles">
+      ${state.players.slice(1).map((p) => `<div class="pile"><h4>${esc(p.name)}</h4><div class="tiles">${pileTiles(p.letters)}</div></div>`).join("")}
+    </div>
+  </section>`;
+}
+
+export function resultScreen(state, results, matchOver) {
+  const [first] = results;
+  const playerWon = first.name === state.player.name;
+  return `
+  <section class="result">
+    <header class="floor-head"><span class="brand">⚖ GAVEL &amp; LETTERS</span><span class="match">Auction ${state.auctionNo} settled · You ${state.wins.player} — ${state.wins.rivals} Rivals</span></header>
+    <h2>${playerWon ? "Sold — to you! 🎉" : `${esc(first.name)} takes the auction`}</h2>
+    <div class="results">
+      ${results.map((r, i) => `
+      <div class="result-row ${i === 0 ? "winner" : ""}">
+        <span class="place">${i + 1}</span>
+        <span class="rname">${esc(r.name)}</span>
+        <span class="rword">${r.word ?? "— no word —"}</span>
+        <span class="rscore">${r.word ? `letters ${r.score.letters} + bonus ${r.score.bonus} = <b>${r.score.total}</b>` : "0"}</span>
+        <span class="rspent">spent ${r.spent}</span>
+      </div>`).join("")}
+    </div>
+    <p class="sub">${matchOver ? (state.wins.player >= 3 ? "Match won! The gavel falls for you." : "Match lost — the rivals keep the house.") : "Ties go to whoever spent less. Win 3 auctions to take the match."}</p>
+    <button id="next" class="big">${matchOver ? "Play again" : "Next auction"}</button>
+  </section>`;
 }

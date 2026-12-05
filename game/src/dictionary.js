@@ -1,7 +1,8 @@
-// Spellchain Duel word data: the dictionary every cast is checked against,
-// the damage value of each letter, and the letter bag racks are dealt from.
-// The dictionary holds common English words of four to eight letters, grouped
-// by starting letter so the chain solver can look up one letter at a time.
+// Gavel & Letters word data: the dictionary every auction word is checked
+// against, the score value of each letter, and the letter bag lots are dealt
+// from. The dictionary holds common English words of three to eight letters,
+// grouped by starting letter; the auction helpers below re-sort them longest
+// first so the best-word search can try long words before short ones.
 
 export const LETTER_VALUES = {
   A: 1, B: 3, C: 3, D: 2, E: 1, F: 4, G: 2, H: 4, I: 1, J: 8, K: 5, L: 1,
@@ -64,8 +65,19 @@ export function letterSum(word) {
   return sum;
 }
 
-// How many dictionary words start with each letter. The chain hands the next
-// player a starting letter; a letter with few words is a harder hand-off.
+// How many dictionary words start with each letter. A letter few words start
+// with is a harder letter to build on, so the auctioneer prices it higher.
 export function startCount(letter) {
   return BY_START.get(letter)?.length ?? 0;
 }
+
+// Every word, longest first: the order the best-word search tries them in.
+export const WORDS_LONGEST_FIRST = [...WORDS].sort(
+  (a, b) => b.length - a.length || letterSum(b) - letterSum(a),
+);
+
+// Six-to-eight-letter words with at least two vowels: the auctioneer plants
+// one in every lot set, so a real word is always buildable from the lots.
+export const PLANT_WORDS = WORDS.filter(
+  (w) => w.length >= 6 && w.length <= 8 && (w.match(/[AEIOU]/g) ?? []).length >= 2,
+);
